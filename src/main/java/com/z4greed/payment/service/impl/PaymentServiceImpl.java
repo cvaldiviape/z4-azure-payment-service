@@ -13,6 +13,7 @@ import com.z4greed.payment.repository.PaymentRepository;
 import com.z4greed.shared.kafka.inbox.InboxEventService;
 import com.z4greed.shared.kafka.outbox.OutboxEventService;
 import com.z4greed.payment.service.PaymentService;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.UUID;
@@ -66,13 +67,20 @@ public class PaymentServiceImpl implements PaymentService {
     }
 
     private boolean isPendingPaymentRequest(IntegrationEventDto event) {
-        boolean isPaymentRequest = EventTypeEnum.PAYMENT_REQUESTED.getValue().equals(event.eventType());
-        return isPaymentRequest && !this.inboxEventService.wasAlreadyProcessed(event.eventId());
+        String paymentRequestedType = EventTypeEnum.PAYMENT_REQUESTED.getValue();
+        String eventType = event.eventType();
+        boolean isPaymentRequest = paymentRequestedType.equals(eventType);
+        if (!isPaymentRequest) {
+            return false;
+        }
+        String eventId = event.eventId();
+        return !this.inboxEventService.wasAlreadyProcessed(eventId);
     }
 
     // Un pedido se cobra una sola vez, aunque llegue otro PAYMENT_REQUESTED con distinto eventId.
     private boolean paymentExists(IntegrationEventDto event) {
-        Long orderId = Long.valueOf(event.aggregateId());
+        String aggregateId = event.aggregateId();
+        Long orderId = Long.valueOf(aggregateId);
 
         return this.paymentRepository.findByOrderId(orderId).isPresent();
     }
@@ -87,13 +95,18 @@ public class PaymentServiceImpl implements PaymentService {
         JsonNode payload = event.payload();
         String paymentToken = payload.get("paymentToken").asText();
         boolean approved = APPROVED_TEST_TOKEN.equals(paymentToken);
+        String aggregateId = event.aggregateId();
+        Long orderId = Long.valueOf(aggregateId);
+        Long customerId = payload.get("customerId").asLong();
+        BigDecimal amount = payload.get("amount").decimalValue();
+        String currency = payload.get("currency").asText();
 
         PaymentEntity paymentEntity = PaymentEntity.builder()
                 .paymentId(UUID.randomUUID().toString())
-                .orderId(Long.valueOf(event.aggregateId()))
-                .customerId(payload.get("customerId").asLong())
-                .amount(payload.get("amount").decimalValue())
-                .currency(payload.get("currency").asText())
+                .orderId(orderId)
+                .customerId(customerId)
+                .amount(amount)
+                .currency(currency)
                 .status(approved ? PaymentStatusEnum.APPROVED : PaymentStatusEnum.FAILED)
                 .failureReason(approved ? null : INVALID_TOKEN_REASON)
                 .createdAt(LocalDateTime.now())
